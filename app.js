@@ -677,7 +677,7 @@
       return function(){stopWatching();session.close();if(sessionRef.current===session)sessionRef.current=null;clearInterval(reminderTimer);};
     },[room,restartSync]);
     function update(mutator){if(sessionRef.current&&sessionRef.current.o.room===room)sessionRef.current.change(mutator,currentIdentity());}
-    function retrySave(){if(sessionRef.current)sessionRef.current.flush();}
+    function retrySave(){var session=sessionRef.current;if(session){if(session.dirty)session.flush();else session.refresh();}}
     async function recoverRemote(){
       if(!confirm('이 기기의 미저장 변경을 버리고 서버에 저장된 기록을 불러올까요?'))return;
       var session=sessionRef.current;if(!session)return;
@@ -717,7 +717,7 @@
 
     return h('div', { className: 'app' + (tab === 'games' ? ' game-app' : '') },
       connectionMsg ? h('div', { className: 'card', role: 'status' }, connectionMsg) : null,
-      syncMsg && !/^(연결됨|다시 연결됨|저장됨|동기화됨) ✓$/.test(syncMsg) ? h('button', { type: 'button', onClick: function () { if (syncMsg.indexOf('저장 실패') === 0) retrySave(); }, style: { border: 0, cursor: 'pointer', position: 'fixed', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(0,0,0,.65)', color: '#fff', padding: '4px 12px', borderRadius: 999, fontSize: 12, zIndex: 3000 } }, syncMsg) : null,
+      syncMsg && !/^(연결됨|다시 연결됨|저장됨|동기화됨) ✓$/.test(syncMsg) ? h('button', { type: 'button', onClick: function () { if (/^(저장|연결) 실패/.test(syncMsg)) retrySave(); }, style: { border: 0, cursor: 'pointer', position: 'fixed', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(0,0,0,.65)', color: '#fff', padding: '4px 12px', borderRadius: 999, fontSize: 12, zIndex: 3000 } }, syncMsg) : null,
       h('div',{className:'app-toolbar'},h('span',null,data.settings[member]+'의 공간'),h('div',{className:'toolbar-actions'},h('button',{className:'toolbar-icon','aria-label':'우편함',onClick:function(){navigate('mail');}},'✉'),h('button',{className:'toolbar-icon','aria-label':'기록 달력',onClick:function(){navigate('together');}},'▦'),h('button',{className:'toolbar-icon','aria-label':'알림 '+unread.length+'개',onClick:function(){setNotifications(!notifications);setShowSummary(false);}},h('svg',{width:20,height:20,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,'aria-hidden':true},h('path',{d:'M 5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3z M 10 20h4 M 12 2v2'})),unread.length?h('span',{className:'notification-count'},unread.length>99?'99+':unread.length):null),h('button',{className:'btn ghost sm',onClick:function(){setTab(tab==='settings'?'home':'settings');}},'⚙'))),
       showSummary&&unread.length?h('div',{className:'activity-summary',role:'status'},h('button',{onClick:function(){setNotifications(true);setShowSummary(false);}},'새 소식 '+unread.length+'개 · 상대의 하루를 확인해요'),h('button',{'aria-label':'새 소식 요약 닫기',onClick:function(){setShowSummary(false);}},'×')):null,
       syncMsg.indexOf('저장 실패') === 0 || syncMsg.indexOf('연결 실패') === 0 ? h('div', { className: 'card', role: 'alert' }, h('p', { className: 'muted' }, '이 기기의 미저장 변경은 보관되어 있어요. 버려도 괜찮다면 서버 기록을 다시 불러올 수 있어요.'), h('button', { className: 'btn ghost block', onClick: recoverRemote }, '상대 변경 불러오기')) : null,
