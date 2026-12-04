@@ -1,7 +1,11 @@
-import { archivePhotos, restorePhotos } from '../tools/photo-archive.mjs';
+import { externalizePhotos, restorePhotos } from '../tools/photo-archive.mjs';
 
 const allowed = new Set(['https://easthyeok.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000']);
 const encoder = new TextEncoder();
+// Photos are stored once each, keyed by their SHA-256, and referenced by URL from the room snapshot.
+const PHOTO_PREFIX = 'photos/';
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const imageType = /^image\/[a-z0-9.+-]+$/;
 async function hash(value) {
   const digest = await crypto.subtle.digest('SHA-256', typeof value === 'string' ? encoder.encode(value) : value);
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -11,21 +15,20 @@ function response(body, status, origin) {
   if (allowed.has(origin)) headers['Access-Control-Allow-Origin'] = origin;
   return new Response(JSON.stringify(body), { status, headers });
 }
-async function pack(data, bucket, roomHash) {
-  const photos = Object.create(null);
-  const archive = await archivePhotos(data, async (id, bytes) => {
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    photos[id] = btoa(binary);
-  });
-  const snapshot = JSON.stringify(archive);
-  if (encoder.encode(snapshot).length > 1800000) throw Error('Room metadata exceeds D1 safe limit');
-  const payload = JSON.stringify(photos);
-  const key = `${roomHash}/${await hash(payload)}.json`;
-  await bucket.put(key, payload);
-  return { snapshot, key };
+async function storePhoto(bucket, bytes, mime, apiOrigin) {
+  const id = await hash(bytes);
+  await bucket.put(PHOTO_PREFIX + id, bytes, { httpMetadata: { contentType: mime } });
+  return `${apiOrigin}/photo/${id}`;
 }
-async function unpack(row, bucket) {
+// Older clients still send inline base64 images; store them individually as well.
+async function snapshotOf(data, bucket, apiOrigin) {
+  const externalized = await externalizePhotos(data, (bytes, mime) => storePhoto(bucket, bytes, mime, apiOrigin));
+  const snapshot = JSON.stringify(externalized);
+  if (encoder.encode(snapshot).length > 1800000) throw Error('Room metadata exceeds D1 safe limit');
+  return snapshot;
+}
+// Rows written before per-photo storage keep every photo in one pack object.
+async function legacyUnpack(row, bucket) {
   const obj = await bucket.get(row.photo_pack);
   if (!obj) throw Error('Photo pack missing');
   const photos = await obj.json();
@@ -34,8 +37,26 @@ async function unpack(row, bucket) {
     return Uint8Array.from(atob(photos[id]), c => c.charCodeAt(0));
   });
 }
+async function servePhoto(id, env, method) {
+  const obj = await env.PHOTOS.get(PHOTO_PREFIX + id);
+  if (!obj) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  const headers = {
+    'Content-Type': (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
+  return new Response(method === 'HEAD' ? null : obj.body, { status: 200, headers });
+}
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const photoRoute = /^\/photo\/([a-f0-9]{64})$/.exec(url.pathname);
+    if (photoRoute && (request.method === 'GET' || request.method === 'HEAD')) {
+      try { return await servePhoto(photoRoute[1], env, request.method); }
+      catch (e) { console.error('Photo read failed', e.message); return new Response('Storage operation failed', { status: 500 }); }
+    }
     const origin = request.headers.get('Origin') || '';
     if (origin && !allowed.has(origin)) return response({ error: 'Origin denied' }, 403, origin);
     if (request.method === 'OPTIONS') {
@@ -46,12 +67,22 @@ export default {
       const code = decodeURIComponent(request.headers.get('X-Room-Code') || '');
       if (code.length < 4 || code.length > 100) return response({ error: 'Invalid room code' }, 400, origin);
       const roomHash = await hash(code);
-      const path = new URL(request.url).pathname;
+      const path = url.pathname;
+      if (path === '/photo' && request.method === 'PUT') {
+        const room = await env.DB.prepare('SELECT version FROM rooms WHERE room_hash = ?').bind(roomHash).first();
+        if (!room) return response({ error: 'Room not found' }, 404, origin);
+        const mime = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+        if (!imageType.test(mime)) return response({ error: 'Invalid photo type' }, 400, origin);
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (!bytes.length || bytes.length > MAX_PHOTO_BYTES) return response({ error: 'Invalid photo size' }, 413, origin);
+        return response({ url: await storePhoto(env.PHOTOS, bytes, mime, url.origin) }, 200, origin);
+      }
       if (path === '/room' && request.method === 'GET') {
         const row = await env.DB.prepare('SELECT version, snapshot, photo_pack FROM rooms WHERE room_hash = ?').bind(roomHash).first();
         if (!row) return response({ error: 'Room not found' }, 404, origin);
-        if (new URL(request.url).searchParams.get('version') === row.version) return response({ version: row.version, unchanged: true }, 200, origin);
-        return response({ version: row.version, data: await unpack(row, env.PHOTOS) }, 200, origin);
+        if (url.searchParams.get('version') === row.version) return response({ version: row.version, unchanged: true }, 200, origin);
+        const data = row.photo_pack ? await legacyUnpack(row, env.PHOTOS) : JSON.parse(row.snapshot);
+        return response({ version: row.version, data }, 200, origin);
       }
       if ((path === '/room' && request.method === 'PUT') || (path === '/import' && request.method === 'POST')) {
         const importing = path === '/import';
@@ -61,11 +92,12 @@ export default {
         const previous = await env.DB.prepare('SELECT version FROM rooms WHERE room_hash = ?').bind(roomHash).first();
         if (importing && previous) return response({ error: 'Room already exists' }, 409, origin);
         if (!importing && (!previous || previous.version !== body.version)) return response({ conflict: true }, 409, origin);
-        const archived = await pack(body.data, env.PHOTOS, roomHash);
+        const snapshot = await snapshotOf(body.data, env.PHOTOS, url.origin);
         const version = crypto.randomUUID();
+        // photo_pack is NOT NULL in the schema; an empty value marks the per-photo format.
         const result = importing
-          ? await env.DB.prepare('INSERT OR IGNORE INTO rooms (room_hash,version,snapshot,photo_pack) VALUES (?,?,?,?)').bind(roomHash, version, archived.snapshot, archived.key).run()
-          : await env.DB.prepare('UPDATE rooms SET version=?,snapshot=?,photo_pack=? WHERE room_hash=? AND version=?').bind(version, archived.snapshot, archived.key, roomHash, body.version).run();
+          ? await env.DB.prepare('INSERT OR IGNORE INTO rooms (room_hash,version,snapshot,photo_pack) VALUES (?,?,?,?)').bind(roomHash, version, snapshot, '').run()
+          : await env.DB.prepare('UPDATE rooms SET version=?,snapshot=?,photo_pack=? WHERE room_hash=? AND version=?').bind(version, snapshot, '', roomHash, body.version).run();
         if (!result.meta.changes) return response({ conflict: true }, 409, origin);
         return response({ version }, 200, origin);
       }

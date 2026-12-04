@@ -67,3 +67,32 @@ export async function restorePhotos(archive, get) {
   }
   return snapshot;
 }
+
+// Replace each inline image with the URL returned by put(bytes, mime).
+// Identical images are stored once; other values are copied unchanged.
+export async function externalizePhotos(data, put) {
+  const done = new Map();
+  async function walk(value) {
+    if (typeof value === 'string') {
+      const match = photoPattern.exec(value);
+      if (!match) return value;
+      if (!done.has(value)) done.set(value, await put(Uint8Array.from(atob(match[2]), ch => ch.charCodeAt(0)), match[1].toLowerCase()));
+      return done.get(value);
+    }
+    if (Array.isArray(value)) {
+      const out = [];
+      for (const item of value) out.push(await walk(item));
+      return out;
+    }
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [key, child] of Object.entries(value)) {
+        if (['__proto__', 'prototype', 'constructor'].includes(key)) throw Error('Unsupported data key');
+        out[key] = await walk(child);
+      }
+      return out;
+    }
+    return value;
+  }
+  return walk(data);
+}

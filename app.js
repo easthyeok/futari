@@ -131,8 +131,23 @@
     });
   }
 
+  // Cloudflare stores each photo once; room saves carry only photo URLs.
+  var INLINE_PHOTO=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/]*={0,2})$/i,uploadedPhotos=new Map();
+  async function uploadPhoto(code,dataUrl){
+    if(uploadedPhotos.has(dataUrl))return uploadedPhotos.get(dataUrl);
+    var m=INLINE_PHOTO.exec(dataUrl),bin=atob(m[2]),bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    var r=await cfRequest('/photo',code,{method:'PUT',headers:{'Content-Type':m[1].toLowerCase()},body:bytes});
+    uploadedPhotos.set(dataUrl,r.url);return r.url;
+  }
+  async function externalizePhotos(code,value){
+    if(typeof value==='string')return INLINE_PHOTO.test(value)?uploadPhoto(code,value):value;
+    if(Array.isArray(value)){var list=[];for(var i=0;i<value.length;i++)list.push(await externalizePhotos(code,value[i]));return list;}
+    if(value&&typeof value==='object'){var out={},keys=Object.keys(value);for(var k=0;k<keys.length;k++)Object.defineProperty(out,keys[k],{value:await externalizePhotos(code,value[keys[k]]),enumerable:true,writable:true,configurable:true});return out;}
+    return value;
+  }
   function cloudCommit(code,data,version,base){
-    if(cloudflareUrl())return cfRequest('/room',code,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:data,version:version})}).then(function(r){roomVersions[code]=r.version;return{version:r.version};});
+    if(cloudflareUrl())return externalizePhotos(code,data).then(function(sent){return cfRequest('/room',code,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:sent,version:version})});}).then(function(r){roomVersions[code]=r.version;return{version:r.version};});
     var client=getSupabase();if(!client)return Promise.reject(new Error('Supabase 미설정'));
     if(!base||!window.FutariData)return Promise.reject(new Error('먼저 서버 기준 데이터를 확인해주세요. 미저장 변경은 보관됩니다.'));
     var patches=window.FutariData.patch(base,data);
