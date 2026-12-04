@@ -71,3 +71,8 @@ body.journal-mode{background:linear-gradient(155deg,#f5f0e5,#fcf8f0 65%,#f0ecdf)
 .food-quick-item .btn{min-height:44px}
 .food-quick-more{margin-top:18px;min-height:44px}
 @media(max-width:340px){.food-quick-grid{grid-template-columns:1fr}}
+
+.now-dday{text-align:center;background:linear-gradient(145deg,#fff1f4,#fffdf9)}.now-dday h2{font-size:36px;letter-spacing:-1px;margin:6px 0 4px;color:#d94f7a}.now-wish h3{font-size:19px;margin:8px 0 4px;overflow-wrap:anywhere}.now-wish .row{margin-top:12px}
+.wish-item{display:block}.wish-item.target{outline:2px solid #e889a6;outline-offset:2px}.wish-main{display:flex;align-items:flex-start;gap:10px}.wish-main input[type=checkbox]{width:22px;flex:none;margin-top:3px}.wish-text{flex:1;min-width:0;overflow-wrap:anywhere}.wish-text strong{display:block}.wish-text.done strong{text-decoration:line-through;color:#bba}.wish-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:12px}.wish-memo{white-space:pre-wrap;font-size:13px;color:#6f5d63;margin:6px 0 0}.wish-link{font-size:13px;overflow-wrap:anywhere}
+.wish-heart{border:1px solid #f2c3d1;background:#fff;color:#c24d72;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;flex:none}.wish-heart[aria-pressed=true]{background:#ffe3ec;border-color:#e889a6;font-weight:700}
+.wish-filter{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.wish-filter button{border:1px solid #eadbe0;background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}.wish-filter button.on{background:#ffe3ec;border-color:#e889a6;font-weight:700}

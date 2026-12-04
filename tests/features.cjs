@@ -1,8 +1,8 @@
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 let slots=[], cursor=0;
 const React={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(x=>x!==null&&x!==false&&x!==undefined)}),useState:init=>{const i=cursor++;if(!(i in slots))slots[i]=init;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},useRef:v=>({current:v}),useMemo:f=>f()};
-const context={window:{React,ReactDOM:{createRoot:()=>({render(){}})}},document:{getElementById:()=>({})},console,localStorage:{getItem:()=>null},alert:()=>{},confirm:()=>true,setTimeout,clearTimeout,setInterval,clearInterval};
-let src=fs.readFileSync(require('path').join(__dirname, '../app.js'),'utf8').replace('  try {\n    ReactDOM.createRoot', '  window.test = {TABS,TogetherPage,TimelinePage,CoupleCalendar,DateRoulette,freshData,todayStr,memoryPhotos};\n  try {\n    ReactDOM.createRoot');
+const context={window:{React,ReactDOM:{createRoot:()=>({render(){}})}},document:{getElementById:()=>({})},console,URL,localStorage:{getItem:()=>null},alert:()=>{},confirm:()=>true,setTimeout,clearTimeout,setInterval,clearInterval};
+let src=fs.readFileSync(require('path').join(__dirname, '../app.js'),'utf8').replace('  try {\n    ReactDOM.createRoot', '  window.test = {TABS,BucketPage,safeLink,TimelinePage,CoupleCalendar,DateRoulette,freshData,todayStr,memoryPhotos};\n  try {\n    ReactDOM.createRoot');
 for(const file of ['data.js','activity.js'])vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'../'+file),'utf8'),context);
 vm.runInNewContext(fs.readFileSync(require('path').join(__dirname, '../home.js'),'utf8'),context);
 vm.runInNewContext(fs.readFileSync(require('path').join(__dirname, '../board-games.js'),'utf8'),context);
@@ -43,8 +43,19 @@ home.act(shared,date,'me','activity',true); home.act(shared,date,'you','activity
 let screen=render(home.HomePage,{data:shared,member:'me',update:f=>f(shared)},true); assert.equal(all(screen,x=>x.type==='textarea'||x.type==='input').length,0);
 console.log('PASS: paired choices, automatic memories, idempotent rewards, shared activity, keyboard-free home');
 
-assert.equal(api.TABS.length,4);assert.equal(api.TABS[1].id,'today');assert(!api.TABS.some(t=>t.id==='memory'));assert(api.TABS.some(t=>t.id==='games'&&t.label==='보드게임'));const together=render(api.TogetherPage,{data:api.freshData()},true);assert(!text(together).includes('보드게임'),'games belong to their own bottom tab');
-console.log('PASS: independent board-game navigation');
+assert.equal(api.TABS.map(t=>t.id).join(),'home,together,wishes,today');assert.equal(api.TABS[1].label,'기록 달력');assert.equal(api.TABS[2].label,'하고 싶은 일');assert(!api.TABS.some(t=>t.id==='games'),'board games moved out of the bottom tabs');
+// Wishes: add with my heart, partner heart, timing, memo and a safe link; filters and ordering.
+{let wd=api.freshData();wd.settings.me='A';wd.settings.you='B';wd.buckets=[{id:'old',text:'예전 일',category:'먹기',done:false}];const nav=[];let wp={data:wd,member:'me',update:f=>f(wd),navigate:(t,id)=>nav.push([t,id])};
+ let t=render(api.BucketPage,wp,true);assert(text(t).includes('먹기'),'legacy categories stay visible');button(t,'+ 추가').props.onClick();t=render(api.BucketPage,wp);
+ all(t,x=>x.type==='input'&&x.props.placeholder==='예: 제주도 여행 가기')[0].props.onChange({target:{value:'  제주 요트  '}});t=render(api.BucketPage,wp);all(t,x=>x.type==='button'&&text(x)==='이번 달').at(-1).props.onClick();t=render(api.BucketPage,wp);
+ all(t,x=>x.type==='textarea')[0].props.onChange({target:{value:'노을 시간'}});t=render(api.BucketPage,wp);let saveBtn=button(t,'추가');saveBtn.props.onClick();
+ const item=wd.buckets.find(b=>b.text==='제주 요트');assert(item);assert.equal(item.owner,'me');assert.equal(JSON.stringify(item.hearts),'{"me":true}');assert.equal(item.when,'month');assert.equal(item.memo,'노을 시간');assert(!('link' in item));
+ t=render(api.BucketPage,wp);assert.equal(all(t,x=>x.props.className&&String(x.props.className).includes('wish-item')).map(x=>text(x)).findIndex(s=>s.includes('제주 요트')),0,'hearted near-term wish first');
+ wp={...wp,member:'you'};t=render(api.BucketPage,wp);all(t,x=>x.props['aria-label']==='제주 요트 나도!')[0].props.onClick();assert.equal(JSON.stringify(item.hearts),'{"me":true,"you":true}');t=render(api.BucketPage,wp);assert(text(t).includes('💞 둘 다 원해요'));
+ button(t,'💞 둘 다').props.onClick();t=render(api.BucketPage,wp);assert(!text(t).includes('예전 일'));assert(text(t).includes('제주 요트'));
+ button(t,'이룬 날 기록하기').props.onClick();assert.deepEqual(nav.at(-1),['together','bucket:'+item.id]);}
+assert.equal(api.safeLink('javascript:alert(1)'),'');assert.equal(api.safeLink('naver.me/abc'),'https://naver.me/abc');assert.equal(api.safeLink('http://x.com/a'),'http://x.com/a');assert.equal(api.safeLink('notalink'),'');
+console.log('PASS: calendar and wishes as main tabs, wish hearts/timing/memo/safe links, filters and record navigation');
 
 // Shop interaction uses the current shared balance and retains purchased furniture.
 let shopData=api.freshData();

@@ -74,20 +74,46 @@
     var wall=item('wall'),floor=item('floor');
     return h('div',null,h('section',{className:'house',style:{background:'linear-gradient('+(wall?wall.color:'#fff6df')+' 72%, '+(floor?floor.color:'#e4c3a5')+' 72%)'},'aria-label':'둘이 꾸민 우리 집'},h('div',{className:'house-window'},wall&&wall.id==='night'?'🌙':'☀️'),h('div',{className:'house-shelf'},'📚',item('plant')?item('plant').icon:'',item('lamp')?item('lamp').icon:''),h('div',{className:'house-sofa'},'🛋️'),h('div',{className:'house-people'},h('span',null,moods.me||'🙂'),h('span',null,moods.you||'🙂')),item('rug')?h('div',{className:'house-rug'},item('rug').icon+' 포근한 우리 집 '+item('rug').icon):null,item('pet')?h('div',{className:'house-cat'},item('pet').icon):null),h(Decorator,props));
   }
+  function utcDay(v){var p=String(v||'').split('-').map(Number);return Date.UTC(p[0],p[1]-1,p[2]);}
+  // D+1 is the day you met. Returns null when no valid start date is set.
+  function dday(startDate,date){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate||'')||startDate>date)return null;
+    var days=Math.round((utcDay(date)-utcDay(startDate))/86400000)+1,hundred=Math.ceil(days/100)*100,next={label:hundred+'일',left:hundred-days};
+    var s=startDate.split('-').map(Number),now=date.split('-').map(Number);
+    for(var y=Math.max(1,now[0]-s[0]);y<=now[0]-s[0]+1;y++){var left=Math.round((Date.UTC(s[0]+y,s[1]-1,s[2])-utcDay(date))/86400000);if(left>=0){if(left<next.left)next={label:y+'주년',left:left};break;}}
+    return {days:days,next:next};
+  }
+  var WHEN={month:'이번 달',year:'올해',someday:'언젠가'};
+  function hearts(b){var v=b.hearts||{};return (v.me?1:0)+(v.you?1:0);}
+  function wishScore(b){return hearts(b)*2+(b.when==='month'?2:b.when==='year'?1:0);}
+  // Today's suggestion favours wishes you both want and nearer timing; offset cycles to the next one.
+  function pickWish(d,date,offset){
+    var list=(d.buckets||[]).filter(function(b){return !b.done&&b.text;}).slice().sort(function(a,b){return wishScore(b)-wishScore(a);});
+    if(!list.length)return null;
+    var top=wishScore(list[0]),tied=list.filter(function(b){return wishScore(b)===top;}),dayNumber=Math.floor(utcDay(date)/86400000);
+    var start=list.indexOf(tied[dayNumber%tied.length]);
+    return {wish:list[(start+(offset||0))%list.length],count:list.length};
+  }
   function HomePage(props){
-    var d=props.data,date=day();
+    var d=props.data,date=day(),settings=d.settings||{},os=window.React.useState(0),offset=os[0],setOffset=os[1];
     var records=window.FutariCalendar?window.FutariCalendar.journalRecords(d):[],past=records.filter(function(e){return e.date<date;}),memory=past.length?past[Math.floor(Date.parse(date+'T00:00:00Z')/86400000)%past.length]:null;
     var plans=records.filter(function(e){return e.date>=date;}).sort(function(a,b){return a.date.localeCompare(b.date);}).slice(0,3);
+    var counter=dday(settings.startDate,date),pick=pickWish(d,date,offset),wish=pick&&pick.wish;
     function go(tab,id){props.navigate(tab,id);}
     return h('div',{className:'our-now'},
       h('header',{className:'today-heading'},h('p',{className:'eyebrow'},'FUTARI · OUR LITTLE MOMENTS'),h('h1',{className:'title-xl'},'우리의 지금'),h('p',{className:'muted'},'오늘은 또 어떤 이야기를 만들까요?')),
-      window.FutariFood?h(window.FutariFood.Planner,props):null,
-      h('button',{className:'btn ghost block',style:{marginBottom:16},onClick:function(){go('today');}},'오늘의 대화 시작하기'),
-      h('section',{className:'card'},h('span',{className:'eyebrow'},'FROM OUR ARCHIVE'),h('h2',{className:'title-lg'},memory?'이날, 기억나?':'우리의 첫 페이지'),memory?h('div',null,memory.photos[0]?h('img',{className:'now-memory-photo',src:memory.photos[0],alt:memory.title}):null,h('small',{className:'muted'},memory.date),h('h3',null,memory.title),h('p',{className:'now-excerpt'},(memory.memo||'그날의 이야기를 다시 펼쳐봐요.').slice(0,160))):h('p',{className:'muted'},'함께 웃었던 순간을 남겨두면, 여기서 다시 꺼내볼 수 있어요.'),h('button',{className:'btn ghost block',onClick:function(){go('together',memory?memory.id:undefined);}},memory?'그날의 기록 보기':'기록 남기기')),
+      counter?h('section',{className:'card now-dday'},h('span',{className:'eyebrow'},(settings.me||'나')+' 💗 '+(settings.you||'너')),h('h2',{className:'title-xl'},'D+'+counter.days),h('p',{className:'muted'},counter.next.left===0?'오늘이 바로 '+counter.next.label+'이에요! 🎉':counter.next.label+'까지 '+counter.next.left+'일 남았어요')):
+        h('section',{className:'card now-dday'},h('p',{className:'muted'},'만난 날을 등록하면 함께한 날과 다가오는 기념일을 세어드려요.'),h('button',{className:'btn ghost block',onClick:function(){go('settings');}},'만난 날 등록하기')),
       plans.length?h('section',{className:'card'},h('h2',{className:'title-lg'},'다가오는 우리의 날들'),plans.map(function(plan){return h('button',{key:plan.key,className:'now-plan',onClick:function(){go('together',plan.id);}},h('span',null,plan.date),h('strong',null,plan.title),h('span',{'aria-hidden':true},'↗'));})):null,
-      h('section',{className:'card'},h('h2',{className:'title-lg'},'말보다 한 판?'),h('p',{className:'muted'},'같이 있는 지금, 짧은 승부로 웃어봐요.'),h('button',{className:'btn ghost block',onClick:function(){go('games');}},'둘이 게임하기')));
+      h('section',{className:'card now-wish'},h('span',{className:'eyebrow'},'SOMETHING TO DO TOGETHER'),h('h2',{className:'title-lg'},wish?'이번엔 이거 해볼까?':'함께 하고 싶은 일, 하나 적어볼까요?'),
+        wish?h('div',null,h('h3',null,wish.text),h('p',{className:'muted'},[wish.category,WHEN[wish.when],hearts(wish)===2?'💞 둘 다 원해요':hearts(wish)===1?'♥ '+(settings[(wish.hearts||{}).me?'me':'you']||'')+'의 바람':''].filter(Boolean).join(' · ')),
+          h('div',{className:'row'},h('button',{className:'btn',onClick:function(){go('wishes',wish.id);}},'날짜 잡으러 가기'),pick.count>1?h('button',{className:'btn ghost',onClick:function(){setOffset(offset+1);}},'다른 거'):null)):
+          h('button',{className:'btn ghost block',onClick:function(){go('wishes');}},'하고 싶은 일 적기')),
+      h('section',{className:'card'},h('span',{className:'eyebrow'},'FROM OUR ARCHIVE'),h('h2',{className:'title-lg'},memory?'이날, 기억나?':'우리의 첫 페이지'),memory?h('div',null,memory.photos[0]?h('img',{className:'now-memory-photo',src:memory.photos[0],alt:memory.title}):null,h('small',{className:'muted'},memory.date),h('h3',null,memory.title),h('p',{className:'now-excerpt'},(memory.memo||'그날의 이야기를 다시 펼쳐봐요.').slice(0,160))):h('p',{className:'muted'},'함께 웃었던 순간을 남겨두면, 여기서 다시 꺼내볼 수 있어요.'),h('button',{className:'btn ghost block',onClick:function(){go('together',memory?memory.id:undefined);}},memory?'그날의 기록 보기':'기록 남기기')),
+      window.FutariFood?h(window.FutariFood.Planner,props):null,
+      h('button',{className:'btn ghost block',style:{marginBottom:16},onClick:function(){go('today');}},'오늘의 대화 시작하기'));
   }
-  window.FutariHome = { Interior:function(props){return window.FutariInterior?h(window.FutariInterior.Interior,props):h(Interior,props);}, HomePage:HomePage, Decorator: Decorator, items: ITEMS, earned: earned, balance: balance, decorate: decorate, act: act, growth: growth, question: question, day:day };
+  window.FutariHome = { Interior:function(props){return window.FutariInterior?h(window.FutariInterior.Interior,props):h(Interior,props);}, HomePage:HomePage, dday:dday, pickWish:pickWish, Decorator: Decorator, items: ITEMS, earned: earned, balance: balance, decorate: decorate, act: act, growth: growth, question: question, day:day };
   function farmIncome(d){return window.FutariFarm?window.FutariFarm.income(d):0;}
   function farmSpent(d){return window.FutariFarm?window.FutariFarm.spent(d):0;}
 })();

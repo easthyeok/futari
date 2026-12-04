@@ -353,73 +353,121 @@
   }
 
   /* ===== 버킷리스트 ===== */
+  var WISH_WHEN = [['month', '이번 달'], ['year', '올해'], ['someday', '언젠가']];
+  var WISH_FILTERS = [['all', '전체'], ['both', '💞 둘 다'], ['month', '이번 달'], ['year', '올해'], ['someday', '언젠가'], ['done', '이룬 일']];
+  // Only web links are shown; "naver.me/x" style input gains https://.
+  function safeLink(value) {
+    var s = String(value || '').trim(); if (!s) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+    try { var u = new URL(s); return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.indexOf('.') > 0 ? u.href : ''; } catch (e) { return ''; }
+  }
+  function wishHearts(b) { var v = b.hearts || {}; return (v.me ? 1 : 0) + (v.you ? 1 : 0); }
+  function wishRank(b) { return (b.done ? 100 : 0) - wishHearts(b) * 2 - (b.when === 'month' ? 2 : b.when === 'year' ? 1 : 0); }
   function BucketPage(props) {
-    var formId=useRef(uid());
-    var data = props.data, update = props.update;
-    var openState = useState(false), open = openState[0], setOpen = openState[1];
-    var textState = useState(''), text = textState[0], setText = textState[1];
-    var catState = useState('여행'), category = catState[0], setCategory = catState[1];
+    var data = props.data, update = props.update, member = props.member, other = member === 'you' ? 'me' : 'you', names = data.settings || {};
+    var formState = useState(null), form = formState[0], setForm = formState[1];
+    var filterState = useState('all'), filter = filterState[0], setFilter = filterState[1];
+    var buckets = data.buckets || [];
     var cats = ['여행', '맛집', '경험', '기타'];
-    var done = data.buckets.filter(function (b) { return b.done; }).length;
-    var rate = data.buckets.length ? Math.round(done / data.buckets.length * 100) : 0;
+    buckets.forEach(function (b) { if (b.category && cats.indexOf(b.category) < 0) cats.push(b.category); });
+    var done = buckets.filter(function (b) { return b.done; }).length;
+    var rate = buckets.length ? Math.round(done / buckets.length * 100) : 0;
+    var visible = buckets.filter(function (b) {
+      if (filter === 'done') return b.done;
+      if (filter === 'both') return !b.done && wishHearts(b) === 2;
+      if (filter !== 'all') return !b.done && b.when === filter;
+      return true;
+    }).slice().sort(function (a, b) { return wishRank(a) - wishRank(b); });
+    var linkInvalid = !!(form && form.link.trim() && !safeLink(form.link));
 
-    function add() {
-      if (!text.trim()) return;
-      update(function (d) { if(!d.buckets.some(function(b){return b.id===formId.current;}))d.buckets.push({ id: formId.current, text: text, category: category, done: false }); });
-      setText(''); setOpen(false);
+    function openForm(b) { setForm(b ? { id: b.id, editing: true, text: b.text || '', category: b.category || '기타', when: b.when || '', memo: b.memo || '', link: b.link || '' } : { id: uid(), editing: false, text: '', category: '여행', when: '', memo: '', link: '' }); }
+    function field(key, value) { setForm(function (f) { var next = Object.assign({}, f); next[key] = value; return next; }); }
+    function apply(item, f) {
+      item.text = f.text.trim().slice(0, 200); item.category = f.category;
+      var values = { when: f.when, memo: f.memo.trim().slice(0, 500), link: safeLink(f.link) };
+      Object.keys(values).forEach(function (k) { if (values[k]) item[k] = values[k]; else delete item[k]; });
     }
+    function saveForm() {
+      if (!form.text.trim() || linkInvalid) return;
+      var f = form;
+      update(function (d) {
+        var item = d.buckets.find(function (b) { return b.id === f.id; });
+        if (item) { if (f.editing) apply(item, f); return; }
+        if (f.editing) return;
+        item = { id: f.id, done: false, owner: member, hearts: {} }; item.hearts[member] = true; apply(item, f); d.buckets.push(item);
+      });
+      setForm(null);
+    }
+    function heart(id) { update(function (d) { var b = d.buckets.find(function (x) { return x.id === id; }); if (!b) return; if (!b.hearts) b.hearts = {}; if (b.hearts[member]) delete b.hearts[member]; else b.hearts[member] = true; }); }
+    function go(tab, id) { if (props.navigate) props.navigate(tab, id); }
     function toggle(id) { update(function (d) { var b = d.buckets.find(function (x) { return x.id === id; }); if (b) b.done = !b.done; }); }
     function del(id) { if (confirm('하고 싶은 일과 연결된 날짜를 삭제할까요? 남긴 기록은 보존돼요.')) update(function (d) { var item=d.buckets.find(function(b){return b.id===id;});if(item&&item.calendarId){var linked=d.dates.find(function(e){return e.id===item.calendarId;});if(linked&&!linked.journalEdited&&!linked.memoryId&&!linked.reviews&&!linked.done)window.FutariCalendar.deleteEntry(d,'dates',item.calendarId);}d.buckets = d.buckets.filter(function (b) { return b.id !== id; }); }); }
-    function toMemory(b) {
-      var day=prompt('함께한 날짜를 골라주세요 (YYYY-MM-DD)',todayStr());
-      if(day===null)return;if(!window.FutariCalendar.valid(day)){alert('날짜를 YYYY-MM-DD 형식으로 입력해주세요.');return;}
-      update(function(d){var item=d.buckets.find(function(x){return x.id===b.id;});if(!item)return;
-        var planned=d.dates.find(function(e){return e.id===item.calendarId;});
-        var existing=d.memories.find(function(m){return m.id===item.memoryId;});
-        if(planned){planned.date=day;planned.done=true;}
-        else if(existing)existing.date=day;
-        else{item.memoryId=uid();d.memories.push({id:item.memoryId,date:day,title:item.text,memo:'함께 하고 싶었던 일을 이룬 날',photos:[]});}
-        item.done=true;
-      });
-      if(props.onRecorded)props.onRecorded();
+    function setPlan(b, day) {
+      if (day && !window.FutariCalendar.valid(day)) return;
+      update(function (d) { var item = d.buckets.find(function (x) { return x.id === b.id; }); if (!item) return; var existing = d.dates.find(function (e) { return e.id === item.calendarId; }); if (!day) { if (existing) window.FutariCalendar.deleteEntry(d, 'dates', existing.id); return; } if (existing) existing.date = day; else { item.calendarId = uid(); d.dates.push({ id: item.calendarId, date: day, title: item.text, memo: '함께 하고 싶은 일', kind: item.category === '여행' ? 'travel' : 'date', allDay: true, status: 'accepted', owner: member }); } });
+    }
+    function wishItem(b) {
+      var hs = b.hearts || {}, mine = !!hs[member], theirs = !!hs[other], link = safeLink(b.link);
+      var plan = (data.dates || []).find(function (e) { return e.id === b.calendarId; });
+      var memory = b.memoryId && (data.memories || []).some(function (m) { return m.id === b.memoryId; });
+      var recorded = b.done && (memory || (plan && plan.journalEdited));
+      var when = WISH_WHEN.find(function (x) { return x[0] === b.when; });
+      return h('div', { key: b.id, className: 'item wish-item' + (props.target === b.id ? ' target' : '') },
+        h('div', { className: 'wish-main' },
+          h('input', { type: 'checkbox', 'aria-label': b.text + ' 이룸 표시', checked: !!b.done, onChange: function () { toggle(b.id); } }),
+          h('div', { className: 'wish-text' + (b.done ? ' done' : '') },
+            h('strong', null, b.text),
+            h('div', { className: 'wish-meta' },
+              when ? h('span', { className: 'pill pink' }, when[1]) : null,
+              mine && theirs ? h('span', { className: 'pill pink' }, '💞 둘 다 원해요') : theirs ? h('span', { className: 'pill' }, '♥ ' + (names[other] || '상대') + '도 원해요') : null),
+            b.memo ? h('p', { className: 'wish-memo' }, b.memo) : null,
+            link ? h('a', { className: 'wish-link', href: link, target: '_blank', rel: 'noopener noreferrer' }, '🔗 ' + new URL(link).hostname) : null),
+          h('button', { type: 'button', className: 'wish-heart', 'aria-pressed': mine, 'aria-label': b.text + (mine ? ' 나도! 취소' : ' 나도!'), onClick: function () { heart(b.id); } }, mine ? '♥ 나도!' : '♡ 나도!')),
+        h('div', { className: 'bucket-actions' },
+          h('label', null, '함께할 날짜', h('input', { type: 'date', value: (plan || {}).date || '', onChange: function (ev) { setPlan(b, ev.target.value); } })),
+          h('button', { className: 'btn ghost sm', onClick: function () { if (recorded) go('together', memory ? b.memoryId : b.calendarId); else go('together', 'bucket:' + b.id); } }, recorded ? '그날 기록 보기' : '이룬 날 기록하기'),
+          h('button', { className: 'btn ghost sm', onClick: function () { openForm(b); } }, '수정'),
+          h('button', { className: 'btn ghost sm', 'aria-label': b.text + ' 삭제', onClick: function () { del(b.id); } }, '삭제')));
     }
 
     return h('div', null,
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
         h('h2', { className: 'title-xl' }, '⭐ 함께 하고 싶은 일'),
-        h('button', { className: 'btn sm', onClick: function () { formId.current=uid();setOpen(true); } }, '+ 추가')),
+        h('button', { className: 'btn sm', onClick: function () { openForm(null); } }, '+ 추가')),
       h('div', { className: 'card' },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', marginBottom: 6 } },
           h('span', { style: { fontWeight: 700 } }, '달성률'),
-          h('span', { className: 'pill pink' }, done + '/' + data.buckets.length + ' (' + rate + '%)')),
-        h('div', { className: 'bar' }, h('div', { style: { width: rate + '%' } }))),
-      data.buckets.length === 0
+          h('span', { className: 'pill pink' }, done + '/' + buckets.length + ' (' + rate + '%)')),
+        h('div', { className: 'bar' }, h('div', { style: { width: rate + '%' } })),
+        h('p', { className: 'muted', style: { marginTop: 8 } }, '♡ 나도!를 누르면 둘 다 원하는 일이 위로 올라와요.')),
+      buckets.length ? h('div', { className: 'wish-filter', role: 'group', 'aria-label': '하고 싶은 일 보기' }, WISH_FILTERS.map(function (x) { return h('button', { key: x[0], type: 'button', className: filter === x[0] ? 'on' : '', 'aria-pressed': filter === x[0], onClick: function () { setFilter(x[0]); } }, x[1]); })) : null,
+      buckets.length === 0
         ? h('div', { className: 'empty' }, '같이 하고 싶은 걸 적어봐요 ✨')
+        : !visible.length ? h('div', { className: 'empty' }, '여기에 해당하는 일이 아직 없어요.')
         : cats.map(function (cat) {
-          var items = data.buckets.filter(function (b) { return b.category === cat; });
+          var items = visible.filter(function (b) { return (b.category || '기타') === cat; });
           if (!items.length) return null;
           return h('div', { key: cat, style: { marginBottom: 10 } },
             h('p', { className: 'muted', style: { fontWeight: 700, margin: '8px 0 4px' } }, cat),
-            items.map(function (b) {
-              return h('div', { key: b.id, className: 'item', style: { display: 'flex', alignItems: 'center', gap: 10 } },
-                h('input', { type: 'checkbox', style: { width: 22, flex: 'none' }, checked: b.done, onChange: function () { toggle(b.id); } }),
-                h('span', { style: { flex: 1, textDecoration: b.done ? 'line-through' : 'none', color: b.done ? '#bba' : '#3a2b33' } }, b.text),
-                h('span',{className:'bucket-actions'},
-                  h('label',null,'함께할 날짜',h('input',{type:'date',value:(data.dates.find(function(e){return e.id===b.calendarId;})||{}).date||'',onChange:function(ev){var day=ev.target.value;if(day&&!window.FutariCalendar.valid(day))return;update(function(d){var item=d.buckets.find(function(x){return x.id===b.id;});if(!item)return;var existing=d.dates.find(function(e){return e.id===item.calendarId;});if(!day){if(existing)window.FutariCalendar.deleteEntry(d,'dates',existing.id);return;}if(existing)existing.date=day;else{item.calendarId=uid();d.dates.push({id:item.calendarId,date:day,title:item.text,memo:'함께 하고 싶은 일',kind:item.category==='여행'?'travel':'date',allDay:true,status:'accepted',owner:props.member});}});}})),
-                  h('button',{className:'btn ghost sm',onClick:function(){toMemory(b);}},b.memoryId?'기록 날짜 변경':'이룬 날 기록하기')),
-                h('span', { className: 'link', style: { flex: 'none' }, onClick: function () { del(b.id); } }, '✕'));
-            }));
+            items.map(wishItem));
         }),
-      open ? h(Modal, { onClose: function () { setOpen(false); } },
-        h('p', { className: 'title-lg' }, '버킷리스트 추가'),
+      form ? h(Modal, { onClose: function () { setForm(null); } },
+        h('p', { className: 'title-lg' }, form.editing ? '하고 싶은 일 수정' : '하고 싶은 일 추가'),
         h('label', null, '내용'),
-        h('input', { placeholder: '예: 제주도 여행 가기', value: text, onChange: function (e) { setText(e.target.value); } }),
+        h('input', { maxLength: 200, placeholder: '예: 제주도 여행 가기', value: form.text, onChange: function (e) { field('text', e.target.value); } }),
         h('label', null, '카테고리'),
-        h('select', { value: category, onChange: function (e) { setCategory(e.target.value); } },
-          cats.map(function (c) { return h('option', { key: c }, c); })),
+        h('select', { value: form.category, onChange: function (e) { field('category', e.target.value); } },
+          cats.map(function (c) { return h('option', { key: c, value: c }, c); })),
+        h('label', null, '언제쯤?'),
+        h('div', { className: 'wish-filter', role: 'group', 'aria-label': '언제쯤' }, [['', '정하지 않음']].concat(WISH_WHEN).map(function (x) { return h('button', { key: x[0] || 'none', type: 'button', className: form.when === x[0] ? 'on' : '', 'aria-pressed': form.when === x[0], onClick: function () { field('when', x[0]); } }, x[1]); })),
+        h('label', null, '메모 (선택)'),
+        h('textarea', { rows: 3, maxLength: 500, placeholder: '가고 싶은 이유, 예산, 준비물…', value: form.memo, onChange: function (e) { field('memo', e.target.value); } }),
+        h('label', null, '링크 (선택)'),
+        h('input', { type: 'url', inputMode: 'url', placeholder: 'https://', value: form.link, onChange: function (e) { field('link', e.target.value); } }),
+        linkInvalid ? h('p', { className: 'journal-error', role: 'alert' }, '웹 주소(https://…)만 넣을 수 있어요.') : null,
         h('div', { className: 'row', style: { marginTop: 14 } },
-          h('button', { className: 'btn gray', onClick: function () { setOpen(false); } }, '취소'),
-          h('button', { className: 'btn', onClick: add }, '추가'))
+          h('button', { className: 'btn gray', onClick: function () { setForm(null); } }, '취소'),
+          h('button', { className: 'btn', disabled: !form.text.trim() || linkInvalid, onClick: saveForm }, form.editing ? '저장' : '추가'))
       ) : null
     );
   }
@@ -610,18 +658,14 @@
   }
 
   /* ===== 메인 App ===== */
-  function TogetherPage(props) {
-    var state = useState('date'), section = state[0], setSection = state[1];
-    useEffect(function(){if(props.target==='wishes')setSection('bucket');else if(props.target&&(props.data.buckets||[]).some(function(b){return b.id===props.target;}))setSection('bucket');else if(props.target)setSection('date');},[props.target]);
-    var options = [['date', '📖 기록 달력', DatePlanPage], ['bucket', '⭐ 하고 싶은 일', BucketPage]];
-    return h('div', null, h('div', { className: 'seg' }, options.map(function (x) { return h('button', { key: x[0], className: section === x[0] ? 'on' : '', onClick: function () { setSection(x[0]); } }, x[1]); })), h(options.find(function (x) { return x[0] === section; })[2], Object.assign({},props,{onRecorded:function(){setSection('date');}})));
-  }
   var TABS = [
     { id: 'home', ico: '🏡', label: '우리의 지금', comp: window.FutariHome.HomePage },
-    { id: 'today', ico: '💛', label: '오늘 우리', comp: window.FutariToday.TodayPage },
-    { id: 'together', ico: '📅', label: '우리의 날들', comp: TogetherPage },
-    { id: 'games', ico: '🎲', label: '보드게임', comp: window.FutariBoardGames.BoardHub }
+    { id: 'together', ico: '📖', label: '기록 달력', comp: DatePlanPage },
+    { id: 'wishes', ico: '⭐', label: '하고 싶은 일', comp: BucketPage },
+    { id: 'today', ico: '💛', label: '오늘 우리', comp: window.FutariToday.TodayPage }
   ];
+  // Board games stay reachable from "오늘 우리" without a bottom tab.
+  var ROUTES = { games: function () { return window.FutariBoardGames.BoardHub; }, mail: function () { return window.FutariContent.Mailbox; }, catalog: function () { return window.FutariContent.Catalog; } };
 
   /* ===== 방 코드 입력 화면 ===== */
   function RoomGate(props) {
@@ -679,7 +723,7 @@
     var targetState=useState(null),target=targetState[0],setTarget=targetState[1];
     var summaryState=useState(true),showSummary=summaryState[0],setShowSummary=summaryState[1];
     function currentIdentity(){if(identity)return identity;try{return localStorage.getItem('futari_identity_'+room)||'';}catch(e){return '';}}
-    useEffect(function(){if(!document.body)return;document.body.classList.toggle('game-mode',tab==='games');document.body.classList.toggle('creature-mode',tab==='home'||tab==='today');document.body.classList.toggle('journal-mode',tab==='together');return function(){document.body.classList.remove('game-mode','creature-mode','journal-mode');};},[tab]);
+    useEffect(function(){if(!document.body)return;document.body.classList.toggle('game-mode',tab==='games');document.body.classList.toggle('creature-mode',tab==='home'||tab==='today');document.body.classList.toggle('journal-mode',tab==='together'||tab==='wishes');return function(){document.body.classList.remove('game-mode','creature-mode','journal-mode');};},[tab]);
     useEffect(function(){
       if(!room)return;
       var cached=cachedRoom(room);try{if(cached&&cached.data)checkedRoom(cached.data,room+'_local');}catch(e){setSyncMsg('마이그레이션 중단 · '+e.message);setLoading(false);return;}
@@ -726,9 +770,13 @@
     if (!member) { try { member = localStorage.getItem('futari_identity_' + room) || ''; } catch (e) {} }
     if (member !== 'me' && member !== 'you') return h('div', { className: 'app' }, h('div', { className: 'card' }, h('h1', { className: 'title-xl' }, '이 기기는 누가 사용하나요?'), h('p', { className: 'muted' }, '각자 자신의 이름을 골라주세요. 다음부터는 기억할게요.'), h('div', { className: 'row' }, ['me', 'you'].map(function (who) { return h('button', { key: who, className: 'btn', onClick: function () { chooseIdentity(who); } }, data.settings[who]); }))));
     var pageProps = { gameSaving: dirty.current, gameSyncMessage: syncMsg, retryGameSave: retrySave, member: member, changeMember: function () { try { localStorage.removeItem('futari_identity_' + room); } catch (e) {} setIdentity(''); }, data: data, confirmed:confirmed||{}, navigate:navigate, target:target, update: update, updateGame: function (mutator) { update(mutator, true); }, setData: function(replacement){update(function(d){var ledger=d.commits||{};Object.keys(d).forEach(function(k){delete d[k];});Object.assign(d,replacement);d.commits=Object.assign({},ledger,d.commits||{});});}, room: room, leaveRoom: leaveRoom };
-    function navigate(next,id){setNotifications(false);setTarget(id||null);setTab(next==='mail'||next==='catalog'?next:next);window.scrollTo(0,0);}
+    function navigate(next,id){
+      // Older notifications point wishes at the former combined "together" tab.
+      if(next==='together'&&(id==='wishes'||(data.buckets||[]).some(function(b){return b.id===id;}))){next='wishes';if(id==='wishes')id=null;}
+      setNotifications(false);setTarget(id||null);setTab(next);window.scrollTo(0,0);
+    }
     var unread=window.FutariActivity.unread(confirmed||{},member);
-    var current = tab === 'settings' ? { comp: SettingsPage } : tab==='mail'?{comp:window.FutariContent.Mailbox}:tab==='catalog'?{comp:window.FutariContent.Catalog}:TABS.find(function(t){return t.id===tab;})||TABS[0];
+    var current = tab === 'settings' ? { comp: SettingsPage } : ROUTES[tab] ? { comp: ROUTES[tab]() } : TABS.find(function(t){return t.id===tab;})||TABS[0];
 
     return h('div', { className: 'app' + (tab === 'games' ? ' game-app' : '') },
       connectionMsg ? h('div', { className: 'card', role: 'status' }, connectionMsg) : null,
