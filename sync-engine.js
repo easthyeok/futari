@@ -17,7 +17,7 @@
   return this.opening;
  };
  Session.prototype.loadInitial=async function(){try{var r=await this.o.load();if(this.closed)return;this.fatal=false;
-  if(this.dirty){if(!this.base){if(this.version!==r.version)throw Error('이전 미저장 변경의 기준 버전을 확인할 수 없어요. 백업 후 복구해주세요.');this.base=r.data;}
+  if(this.dirty){if(!this.base){if(!this.outbox.length&&this.version!==r.version)throw Error('이전 미저장 변경의 기준 버전을 확인할 수 없어요. 백업 후 복구해주세요.');this.base=r.data;}
    if(!this.outbox.length&&this.version!==r.version&&!D.same(this.base,r.data))throw Error('이전 버전 미저장 변경을 백업한 뒤 복구해주세요.');this.data=this.outbox.length?D.replay(r.data,this.outbox):D.reconcile(this.base,this.data,r.data);this.base=r.data;this.version=r.version;this.confirmed=r.data;this.outbox=this.outbox.filter(function(tx){return !(r.data.commits||{})[tx.id];});this.dirty=!D.same(this.data,r.data);this.emit(this.dirty?'미저장 변경을 이어서 저장합니다':'동기화됨 ✓');
   }else{this.base=this.data=this.confirmed=r.data;this.version=r.version;this.emit('연결됨 ✓');}
   return true;
@@ -36,7 +36,7 @@
  }catch(e){this.failures++;this.retryAt=Date.now()+Math.min(60000,2000*Math.pow(2,this.failures));if(e.conflict)this.conflictVersion=this.version;if(!this.closed)this.emit('저장 실패 · '+errorMessage(e));}finally{this.running=false;if(this.refreshAgain&&!this.closed)this.refresh();if(committed&&this.dirty&&!this.closed)this.schedule();}
  };
  Session.prototype.refresh=async function(){if(this.closed||this.opening)return;if(this.running||this.refreshing){this.refreshAgain=true;return;}this.refreshAgain=false;this.refreshing=true;try{var r=await this.o.load();if(this.closed||this.running)return;this.fatal=false;if(r.version===this.version&&!this.dirty){if((this.lastMessage||'').indexOf('연결 실패')===0)this.emit('다시 연결됨 ✓');return;}
-  if(this.dirty&&(this.conflictVersion===r.version||Date.now()<this.retryAt))return;var current=this.data;if(this.dirty){if(!this.base){if(this.version!==r.version)throw Error('미저장 변경의 기준 버전이 달라요. 백업 후 복구해주세요.');this.base=r.data;}this.data=this.outbox.length?D.replay(r.data,this.outbox):D.reconcile(this.base,current,r.data);}else this.data=r.data;
+  if(this.dirty&&(this.conflictVersion===r.version||Date.now()<this.retryAt))return;var current=this.data;if(this.dirty){if(!this.base){if(!this.outbox.length&&this.version!==r.version)throw Error('미저장 변경의 기준 버전이 달라요. 백업 후 복구해주세요.');this.base=r.data;}this.data=this.outbox.length?D.replay(r.data,this.outbox):D.reconcile(this.base,current,r.data);}else this.data=r.data;
   this.outbox=this.outbox.filter(function(tx){return !(r.data.commits||{})[tx.id];});this.dirty=!D.same(this.data,r.data);this.base=this.confirmed=r.data;this.version=r.version;this.emit(this.dirty?'변경 저장 중…':'동기화됨 ✓');if(this.dirty)this.schedule();
  }catch(e){if(e.migration)this.fatal=true;if(e.conflict)this.conflictVersion=r?r.version:this.version;if(!this.closed)this.emit('연결 실패 · '+errorMessage(e));}finally{this.refreshing=false;if(this.refreshAgain&&!this.closed)this.refresh();}};
  function watch(session,client,room,onStatus){var stopped=false,timer=null,channel=null;
